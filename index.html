@@ -450,7 +450,7 @@
     // =========================================================================
     // 1. INITIAL DATA & CONFIGURATION
     // =========================================================================
-    const STORAGE_KEY_EXAMS = 'thpt_nguyendu_exams_v1';
+    const STORAGE_KEY_EXAMS = 'thpt_nguyendu_exams_v3';
     const STORAGE_KEY_PASS = 'thpt_nguyendu_admin_pass_v1';
     const ADMIN_USERS = ['tungninhbinh79ai@gmail.com', 'admin'];
     const DEFAULT_ADMIN_PASS = 'NguyenDu@2026';
@@ -541,8 +541,9 @@
       for (const st of exam.students) {
         const cls = st.c;
         const scKeys = Object.keys(st.sc || {});
-        if (!classReq[cls] || scKeys.length > classReq[cls]) {
-          classReq[cls] = scKeys.length;
+        if (scKeys.length > 0) {
+          if (!classReq[cls]) classReq[cls] = {};
+          classReq[cls][scKeys.length] = (classReq[cls][scKeys.length] || 0) + 1;
         }
         if (!classActiveSubjects[cls]) classActiveSubjects[cls] = new Set();
         scKeys.forEach(k => classActiveSubjects[cls].add(k));
@@ -555,9 +556,17 @@
       }
 
       const classDominantBan = {};
-      for (const cls of Object.keys(classReq)) {
+      const classModeReq = {};
+      for (const cls of Object.keys(classActiveSubjects)) {
         const votes = classBanVotes[cls] || { 'Tự nhiên': 0, 'Xã hội': 0 };
         classDominantBan[cls] = votes['Xã hội'] > votes['Tự nhiên'] ? 'Xã hội' : 'Tự nhiên';
+        const freqMap = classReq[cls] || {};
+        let bestC = 0, bestF = -1;
+        for (const [k, f] of Object.entries(freqMap)) {
+          const kn = Number(k);
+          if (f > bestF || (f === bestF && kn > bestC)) { bestF = f; bestC = kn; }
+        }
+        classModeReq[cls] = bestC;
       }
 
       // Enrich each student
@@ -565,7 +574,7 @@
         const scores = st.sc || {};
         const subjList = Object.keys(scores);
         const subjCount = subjList.length;
-        const reqCount = (exam.classes && exam.classes[st.c] && exam.classes[st.c].reqCount) || classReq[st.c] || 0;
+        const reqCount = (exam.classes && exam.classes[st.c] && exam.classes[st.c].reqCount) || classModeReq[st.c] || 0;
         const total = subjList.reduce((acc, k) => acc + (Number(scores[k]) || 0), 0);
         const avg = subjCount > 0 ? total / subjCount : 0;
         const eligible = reqCount > 0 && subjCount >= reqCount;
@@ -650,7 +659,7 @@
           incompleteStudents: enriched.filter(s => !s.eligible).length,
           tnCount: enriched.filter(s => s.ban === 'Tự nhiên').length,
           xhCount: enriched.filter(s => s.ban === 'Xã hội').length,
-          classCount: Object.keys(classReq).length
+          classCount: Object.keys(classActiveSubjects).length
         }
       };
     }
@@ -668,30 +677,87 @@
       const classes = {};
       const students = [];
 
+      const NON_SUBJECT_LABELS = [
+        'stt', 'ma so', 'ma hs', 'ma hoc sinh', 'ho va ten', 'ho ten', 'ten hoc sinh',
+        'sbd', 'so bao danh', 'ngay sinh', 'gioi tinh', 'phai', 'lop',
+        'tong diem', 'diem tb', 'trung binh', 'dtb', 'thu hang', 'xep hang',
+        'xep loai', 'ghi chu', 'diem thi', 'ket qua', 'danh hieu', 'hanh kiem', 'hoc luc'
+      ];
+
+      function isNonSubjectLabel(label) {
+        const norm = normalizeVN(label);
+        if (!norm) return true;
+        return NON_SUBJECT_LABELS.some(k => norm === k || norm.startsWith(k + ' ') || norm.includes('tong diem') || norm.includes('thu hang') || norm.includes('ghi chu'));
+      }
+
+      function parseScoreValue(rawVal) {
+        if (rawVal === '' || rawVal === null || rawVal === undefined) return null;
+        if (typeof rawVal === 'number') {
+          return (!isNaN(rawVal) && rawVal >= 0 && rawVal <= 100) ? Math.round(rawVal * 100) / 100 : null;
+        }
+        const cleaned = String(rawVal).trim().replace(',', '.');
+        if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
+        const num = parseFloat(cleaned);
+        return (!isNaN(num) && num >= 0 && num <= 100) ? Math.round(num * 100) / 100 : null;
+      }
+
       for (const sheetName of wb.SheetNames) {
         if (sheetName.trim().toLowerCase() === 'temp') continue;
         const ws = wb.Sheets[sheetName];
-        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-        if (!rows || rows.length < 10) continue;
+        if (!ws || !ws['!ref']) continue;
 
-        // Row 4 (index 3) -> Exam title
-        if (!examName && rows[3] && rows[3][0] && String(rows[3][0]).trim()) {
-          examName = String(rows[3][0]).trim();
-        }
-        // Row 5 (index 4) -> School year
-        if (!schoolYear && rows[4] && rows[4][0] && String(rows[4][0]).trim()) {
-          schoolYear = String(rows[4][0]).replace(/NĂM HỌC\s*:/i, '').trim();
+        const range = XLSX.utils.decode_range(ws['!ref']);
+        const hiddenCols = new Set();
+        if (Array.isArray(ws['!cols'])) {
+          ws['!cols'].forEach((colInfo, idx) => {
+            if (colInfo && colInfo.hidden) hiddenCols.add(idx);
+          });
         }
 
-        // Find header row containing 'Họ và tên'
+        // Helper to read cell by 0-based (r, c)
+        function getCellVal(r, c) {
+          const addr = XLSX.utils.encode_cell({ r, c });
+          const cell = ws[addr];
+          return cell && cell.v !== undefined && cell.v !== null ? cell.v : '';
+        }
+
+        // Read Row 4 (r=3) & Row 5 (r=4) directly for exam title & school year
+        const cellA4 = String(getCellVal(3, 0)).trim();
+        const cellA5 = String(getCellVal(4, 0)).trim();
+        if (!examName && cellA4 && !normalizeVN(cellA4).includes('nam hoc')) {
+          examName = cellA4;
+        }
+        if (!schoolYear && cellA5) {
+          schoolYear = cellA5.replace(/NĂM HỌC\s*:/i, '').trim();
+        }
+        // Fallback scan rows 0..6 for examName / schoolYear if A4/A5 were in another column/row
+        if (!examName || !schoolYear) {
+          for (let r = 0; r <= Math.min(6, range.e.r); r++) {
+            for (let c = 0; c <= Math.min(5, range.e.c); c++) {
+              const txt = String(getCellVal(r, c)).trim();
+              if (!txt) continue;
+              const norm = normalizeVN(txt);
+              if (!schoolYear && norm.includes('nam hoc')) {
+                schoolYear = txt.replace(/NĂM HỌC\s*:/i, '').trim();
+              }
+              if (!examName && r >= 2 && r <= 4 && !norm.includes('so gd') && !norm.includes('truong ') && !norm.includes('nam hoc') && !norm.includes('ket qua thi') && !norm.includes('cong hoa') && !norm.includes('doc lap')) {
+                examName = txt;
+              }
+            }
+          }
+        }
+
+        // 1. Automatically find the header row containing 'Họ và tên' / 'Họ tên'
         let headerRowIdx = -1;
-        let nameColIdx = 2;
-        let sbdColIdx = 3;
-        for (let r = 0; r < Math.min(15, rows.length); r++) {
-          const row = rows[r] || [];
-          for (let c = 0; c < Math.min(10, row.length); c++) {
-            const val = normalizeVN(row[c]);
-            if (val.includes('ho va ten')) {
+        let nameColIdx = -1;
+        let sbdColIdx = -1;
+        const maxScanRow = Math.min(25, range.e.r);
+        const maxScanCol = Math.min(40, range.e.c);
+
+        for (let r = range.s.r; r <= maxScanRow; r++) {
+          for (let c = range.s.c; c <= Math.min(15, maxScanCol); c++) {
+            const val = normalizeVN(getCellVal(r, c));
+            if (val.includes('ho va ten') || val === 'ho ten') {
               headerRowIdx = r;
               nameColIdx = c;
               break;
@@ -699,54 +765,99 @@
           }
           if (headerRowIdx !== -1) break;
         }
-        if (headerRowIdx === -1) continue;
+        if (headerRowIdx === -1 || nameColIdx === -1) continue;
 
-        const headerRow = rows[headerRowIdx] || [];
-        const subjRow = rows[headerRowIdx + 1] || [];
-
-        // Locate SBD col
-        for (let c = 0; c < Math.min(10, headerRow.length); c++) {
-          if (normalizeVN(headerRow[c]) === 'sbd') { sbdColIdx = c; break; }
-        }
-
-        // Locate 'Điểm thi' span
-        let scoreStart = -1;
-        let scoreEnd = -1;
-        for (let c = 0; c < Math.min(35, headerRow.length); c++) {
-          const v = normalizeVN(headerRow[c]);
-          if (v === 'diem thi') {
-            scoreStart = c;
-          } else if (scoreStart !== -1 && (v.includes('tong diem') || v.includes('thu hang'))) {
-            scoreEnd = c - 1;
+        // Find SBD column in headerRowIdx or headerRowIdx + 1
+        for (let c = range.s.c; c <= Math.min(15, maxScanCol); c++) {
+          const v1 = normalizeVN(getCellVal(headerRowIdx, c));
+          const v2 = normalizeVN(getCellVal(headerRowIdx + 1, c));
+          if (v1 === 'sbd' || v2 === 'sbd' || v1.includes('so bao danh')) {
+            sbdColIdx = c;
             break;
           }
         }
-        if (scoreStart === -1) { scoreStart = 9; scoreEnd = 20; }
-        if (scoreEnd === -1) { scoreEnd = Math.min(scoreStart + 15, subjRow.length - 1); }
 
-        const subjects = [];
-        for (let c = scoreStart; c <= scoreEnd; c++) {
-          const sTitle = String(subjRow[c] || '').trim();
-          if (sTitle) subjects.push({ col: c, name: sTitle });
+        // 2. Determine whether subject names live on headerRowIdx + 1 (2-row header) or headerRowIdx (1-row header)
+        let dataStartRow = headerRowIdx + 1;
+        let hasSubHeaderRow = false;
+        let subHeaderLabels = 0;
+        for (let c = nameColIdx + 1; c <= maxScanCol; c++) {
+          if (hiddenCols.has(c)) continue;
+          const vBelow = String(getCellVal(headerRowIdx + 1, c)).trim();
+          if (vBelow && parseScoreValue(vBelow) === null && !isNonSubjectLabel(vBelow)) {
+            subHeaderLabels++;
+          }
         }
+        if (subHeaderLabels >= 2) {
+          hasSubHeaderRow = true;
+          dataStartRow = headerRowIdx + 2;
+        }
+
+        // 3. Automatically detect ALL subject columns (format-independent)
+        // Check if there is a 'Điểm thi' banner on headerRowIdx; if so, prefer its span, otherwise scan all columns after nameColIdx
+        let scoreBannerStart = -1;
+        let scoreBannerEnd = -1;
+        for (let c = nameColIdx + 1; c <= maxScanCol; c++) {
+          if (hiddenCols.has(c)) continue;
+          const vTop = normalizeVN(getCellVal(headerRowIdx, c));
+          if (scoreBannerStart === -1 && vTop === 'diem thi') {
+            scoreBannerStart = c;
+          } else if (scoreBannerStart !== -1 && (vTop.includes('tong diem') || vTop.includes('thu hang') || vTop.includes('ghi chu'))) {
+            scoreBannerEnd = c - 1;
+            break;
+          }
+        }
+
+        const candidateCols = [];
+        const scanStart = scoreBannerStart !== -1 ? scoreBannerStart : nameColIdx + 1;
+        const scanEnd = scoreBannerEnd !== -1 ? scoreBannerEnd : maxScanCol;
+
+        for (let c = scanStart; c <= scanEnd; c++) {
+          if (hiddenCols.has(c)) continue;
+          const labelTop = String(getCellVal(headerRowIdx, c)).trim();
+          const labelSub = hasSubHeaderRow ? String(getCellVal(headerRowIdx + 1, c)).trim() : '';
+
+          // Stop if we hit a summary column outside the banner
+          if (scoreBannerStart === -1 && (normalizeVN(labelTop).includes('tong diem') || normalizeVN(labelTop).includes('thu hang'))) {
+            break;
+          }
+
+          const subjName = hasSubHeaderRow ? (labelSub || (!isNonSubjectLabel(labelTop) ? labelTop : '')) : labelTop;
+          if (!subjName || isNonSubjectLabel(subjName)) continue;
+
+          // Verify column actually looks like a score column (not text notes) across data rows
+          let numericCount = 0;
+          let textNonNumericCount = 0;
+          for (let r = dataStartRow; r <= Math.min(dataStartRow + 15, range.e.r); r++) {
+            const raw = getCellVal(r, c);
+            if (raw === '' || raw === null || raw === undefined) continue;
+            if (parseScoreValue(raw) !== null) numericCount++;
+            else textNonNumericCount++;
+          }
+          if (numericCount > 0 || textNonNumericCount === 0) {
+            candidateCols.push({ col: c, name: subjName });
+          }
+        }
+
+        if (candidateCols.length === 0) continue;
 
         const clsName = sheetName.trim();
         const inferredGrade = expectedGrade || (clsName.startsWith('10') ? 'K10' : clsName.startsWith('11') ? 'K11' : clsName.startsWith('12') ? 'K12' : 'Khác');
         const clsStudents = [];
 
-        for (let r = headerRowIdx + 2; r < rows.length; r++) {
-          const row = rows[r] || [];
-          const rawName = String(row[nameColIdx] || '').trim();
+        for (let r = dataStartRow; r <= range.e.r; r++) {
+          const rawName = String(getCellVal(r, nameColIdx)).trim();
           if (!rawName) continue;
-          const sbd = String(row[sbdColIdx] || '').trim();
+          // Skip footer/average summary rows if any
+          const normName = normalizeVN(rawName);
+          if (normName === 'tong' || normName === 'trung binh' || normName.startsWith('tong so') || normName.startsWith('ghi chu')) continue;
+
+          const sbd = sbdColIdx !== -1 ? String(getCellVal(r, sbdColIdx)).trim() : '';
           const scores = {};
-          for (const subj of subjects) {
-            const rawVal = row[subj.col];
-            if (rawVal !== '' && rawVal !== null && rawVal !== undefined) {
-              const num = parseFloat(String(rawVal).replace(',', '.'));
-              if (!isNaN(num)) {
-                scores[subj.name] = Math.round(num * 100) / 100;
-              }
+          for (const subj of candidateCols) {
+            const num = parseScoreValue(getCellVal(r, subj.col));
+            if (num !== null) {
+              scores[subj.name] = num;
             }
           }
           clsStudents.push({
@@ -759,7 +870,21 @@
         }
 
         if (clsStudents.length > 0) {
-          const reqCount = Math.max(...clsStudents.map(s => Object.keys(s.sc).length));
+          // Use MODE (most frequent subject count > 0) as class reqCount so 1 student with an extra stray score never breaks the whole class
+          const freq = {};
+          for (const st of clsStudents) {
+            const cnt = Object.keys(st.sc).length;
+            if (cnt > 0) freq[cnt] = (freq[cnt] || 0) + 1;
+          }
+          let reqCount = 0;
+          let bestFreq = -1;
+          for (const [cntStr, f] of Object.entries(freq)) {
+            const cnt = Number(cntStr);
+            if (f > bestFreq || (f === bestFreq && cnt > reqCount)) {
+              bestFreq = f;
+              reqCount = cnt;
+            }
+          }
           classes[clsName] = { grade: inferredGrade, reqCount, count: clsStudents.length };
           students.push(...clsStudents);
         }
@@ -1299,8 +1424,8 @@
 
       const nameInput = document.getElementById('newExamName');
       const yearInput = document.getElementById('newSchoolYear');
-      if (!nameInput.value.trim() && detectedName) nameInput.value = detectedName;
-      if (!yearInput.value.trim() && detectedYear) yearInput.value = detectedYear;
+      if (detectedName && !nameInput.dataset.manual) nameInput.value = detectedName;
+      if (detectedYear && !yearInput.dataset.manual) yearInput.value = detectedYear;
 
       previewBox.classList.remove('hidden');
       document.getElementById('uploadPreviewStats').innerHTML = `
