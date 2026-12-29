@@ -1,26 +1,29 @@
 # Cổng Tra cứu Điểm thi – Trường THPT Nguyễn Du (Ninh Bình)
 
-Ứng dụng web tra cứu điểm thi định kỳ theo từng kỳ thi trong năm học, tối ưu cho điện thoại di động và máy tính bảng, sẵn sàng triển khai miễn phí trên **GitHub + Vercel**.
+Ứng dụng web tra cứu điểm thi định kỳ theo từng kỳ thi trong năm học, tối ưu cho điện thoại di động và máy tính bảng, **đồng bộ đa thiết bị** trên mọi trình duyệt và triển khai miễn phí trên **GitHub + Vercel**.
 
 ## 1. Cấu trúc thư mục
-- `index.html`: Toàn bộ giao diện tra cứu học sinh và trang quản trị (đã nhúng sẵn logo trường).
-- `data/exams.json`: Dữ liệu điểm các kỳ thi trong năm học (mặc định đã có sẵn dữ liệu **THI GIỮA HKII NĂM HỌC 2025-2026** của 26 lớp, 1.033 học sinh).
-- `vercel.json`: Cấu hình không lưu cache cho `data/exams.json` để học sinh nhận điểm mới ngay sau khi cập nhật.
+- `index.html`: Toàn bộ giao diện tra cứu học sinh và trang quản trị (đã tích hợp logo trường, bộ đọc Excel tự động và đồng bộ đám mây).
+- `Google_Apps_Script_Code.gs`: Mã Backend miễn phí lưu tệp JSON trên Google Drive của thầy/cô để **mọi thiết bị, mọi trình duyệt đều thấy kỳ thi mới ngay sau khi Admin tải lên**.
+- `data/exams.json`: Dữ liệu điểm dự phòng trên Vercel.
+- `vercel.json`: Cấu hình tắt cache cho `data/exams.json`.
 
-## 2. Cách triển khai lên GitHub + Vercel (5 phút)
-1. Tạo 1 repository mới trên GitHub (ví dụ: `tra-cuu-diem-thpt-nguyen-du`).
-2. Tải toàn bộ các tệp trong thư mục này (`index.html`, `vercel.json`, `README.md`, và thư mục `data/exams.json`) lên repository đó.
-3. Đăng nhập [Vercel](https://vercel.com) bằng tài khoản GitHub → chọn **Add New Project** → chọn repository vừa tạo → bấm **Deploy** (không cần cấu hình lệnh build).
-4. Sau khoảng 15 giây, Vercel sẽ cấp đường dẫn `.vercel.app` để gửi cho học sinh và phụ huynh tra cứu trên điện thoại.
+## 2. Kích hoạt đồng bộ mọi thiết bị (chỉ làm 1 lần – 2 phút)
+1. Mở https://script.google.com → chọn **Dự án mới**.
+2. Dán toàn bộ nội dung tệp `Google_Apps_Script_Code.gs` vào `Code.gs` → Lưu.
+3. Bấm **Triển khai (Deploy)** → **Tùy chọn triển khai mới** → chọn **Ứng dụng web (Web app)**:
+   - Thực thi dưới dạng: **Tôi (Me)**
+   - Ai có quyền truy cập: **Bất kỳ ai (Anyone)**
+4. Sao chép đường dẫn kết thúc bằng `/exec`.
+5. Mở `index.html`, tìm dòng:
+   ```js
+   const DEFAULT_CLOUD_API_URL = '';
+   ```
+   và dán URL `/exec` vào giữa hai dấu nháy đơn rồi đẩy lên GitHub/Vercel.
+6. Từ lúc này, mỗi khi Admin đăng nhập và tải 03 file Excel của kỳ thi mới → bấm **Lưu & Công bố kỳ thi gần nhất**, **tất cả điện thoại, máy tính bảng và trình duyệt khác** đều tự động tra cứu được kỳ thi mới ngay lập tức!
 
-## 3. Tài khoản Quản trị viên (Admin)
-- **Tài khoản:** `tungninhbinh79ai@gmail.com` (hoặc `admin`)
-- **Mật khẩu mặc định:** `NguyenDu@2026`
-- *Đổi mật khẩu cố định cho mọi thiết bị:* Mở tệp `index.html`, tìm dòng `const DEFAULT_ADMIN_PASS = 'NguyenDu@2026';` và thay bằng mật khẩu mới của thầy/cô trước khi đẩy lên GitHub.
+> **Tùy chọn khác:** Trong tab **Quản trị → Vercel & Bảo mật**, app cũng hỗ trợ **Cách 2: Ghi thẳng lên GitHub API** (tự cập nhật `data/exams.json` để Vercel auto-deploy trong ~15 giây) và **Cách 3: Tải thủ công `exams.json`**.
 
-## 4. Quy trình cập nhật kỳ thi mới (03 file Excel)
-1. Truy cập trang web trên Vercel → bấm **Quản trị** và đăng nhập bằng tài khoản Admin.
-2. Ở tab **Tải 03 file Excel**, chọn 3 file kết quả thi của Khối 10, Khối 11, Khối 12 (hệ thống tự bỏ qua sheet `Temp`, tự đọc tên kỳ thi ở dòng 04).
-3. Bấm **Lưu & Công bố kỳ thi gần nhất** để kiểm tra ngay kết quả trên máy.
-4. Sang tab **Vercel & Bảo mật** → bấm **Tải tệp exams.json cho GitHub/Vercel**.
-5. Vào GitHub → mở thư mục `data/` → tải tệp `exams.json` vừa tải về để ghi đè lên `data/exams.json` cũ → bấm **Commit changes**. Vercel sẽ tự động cập nhật trong ~15 giây cho toàn bộ học sinh toàn trường.
+## 3. Tài khoản Quản trị mặc định
+- Tài khoản: `tungninhbinh79ai@gmail.com` (hoặc `admin`)
+- Mật khẩu: `NguyenDu@2026` (đổi cố định tại dòng `DEFAULT_ADMIN_PASS` trong `index.html`).
