@@ -545,14 +545,14 @@
     const STORAGE_KEY_EXAMS = 'thpt_nguyendu_exams_v4';
     const STORAGE_KEY_META = 'thpt_nguyendu_exams_meta_v4';
     const STORAGE_KEY_PASS = 'thpt_nguyendu_admin_pass_v1';
-    const STORAGE_KEY_CLOUD_URL = 'thpt_nguyendu_cloud_api_url_v1';
+    const STORAGE_KEY_CLOUD_URL = 'thpt_nguyendu_cloud_api_url_v2';
     const STORAGE_KEY_GH_CFG = 'thpt_nguyendu_gh_cfg_v1';
     const ADMIN_USERS = ['tungninhbinh79ai@gmail.com', 'admin'];
     const DEFAULT_ADMIN_PASS = 'NguyenDu@2026';
 
     // Dán URL Google Apps Script Web App (/exec) vào đây trước khi đẩy lên GitHub/Vercel
     // để MỌI THIẾT BỊ & TRÌNH DUYỆT tự động kết nối và nhận kỳ thi mới mà không cần cấu hình tay:
-    const DEFAULT_CLOUD_API_URL = '';
+    const DEFAULT_CLOUD_API_URL = 'https://script.google.com/macros/s/AKfycbwYTUNJoffpclhfM5KYwpsxSpvsMVRsq77Z07mGwkMRTwl0HF2ZBrBAZTrm7-Pc77Hn/exec';
 
     // Mã Google Apps Script mẫu để thầy/cô copy nhanh (lưu tệp JSON trong Google Drive, không giới hạn 50KB/ô)
     const GAS_TEMPLATE_CODE = `// Google Apps Script Web App – Lưu dữ liệu kỳ thi THPT Nguyễn Du vào Google Drive
@@ -1173,7 +1173,11 @@ function doPost(e) {
               ? 'Bộ nhớ trình duyệt này'
               : 'Dữ liệu mẫu nhúng sẵn';
         const timeStr = state.lastUpdatedAt ? ` · Cập nhật: ${new Date(state.lastUpdatedAt).toLocaleString('vi-VN')}` : '';
-        statusText.textContent = `Nguồn đang hiển thị: ${srcLabel}${timeStr}`;
+        const devNote = cloudUrl && cloudUrl.endsWith('/dev')
+          ? ' · ⚠ Cảnh báo: URL đang kết thúc bằng /dev (chỉ tài khoản Google chủ sở hữu truy cập được). Hãy tạo Triển khai mới (New deployment) chọn "Bất kỳ ai" để lấy URL kết thúc bằng /exec rồi dán vào đây.'
+          : '';
+        statusText.textContent = `Nguồn đang hiển thị: ${srcLabel}${timeStr}${devNote}`;
+        statusText.className = devNote ? 'text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2' : 'text-xs text-slate-500';
       }
     }
 
@@ -2164,7 +2168,11 @@ function doPost(e) {
         }
         setCloudApiUrl(val);
         updateSyncStatusUI();
-        showToast(val ? 'Đã lưu URL Google Apps Script!' : 'Đã xóa URL Google Apps Script.', 'success');
+        if (val && val.endsWith('/dev')) {
+          showToast('Đã lưu URL /dev — lưu ý URL /dev chỉ chạy trên máy chủ sở hữu. Hãy thay bằng URL /exec để học sinh tra cứu được!', 'info');
+        } else {
+          showToast(val ? 'Đã lưu URL Google Apps Script!' : 'Đã xóa URL Google Apps Script.', 'success');
+        }
       });
 
       document.getElementById('btnPushCloudNow').addEventListener('click', async () => {
